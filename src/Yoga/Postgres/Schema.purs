@@ -149,7 +149,9 @@ instance ReadForeign PGTime where
           mi <- Int.fromString mStr >>= toEnum
           let secParts = Str.split (Pattern ".") sStr
           s <- Int.fromString (fromMaybe sStr (Array.head secParts)) >>= toEnum
-          let ms = fromMaybe bottom (Array.index secParts 1 >>= Int.fromString >>= toEnum)
+          let ms = fromMaybe bottom do
+                fraction <- Array.index secParts 1
+                Int.fromString (SCU.take 3 (fraction <> "000")) >>= toEnum
           pure (PGTime (Time h mi s ms))
         _ -> Nothing
 
@@ -441,14 +443,17 @@ instance
     let tableName = reflectSymbol (Proxy :: Proxy name)
     let cols = insertColumnsRL (Proxy :: Proxy rl)
     let placeholders = cols # mapWithIndex \i _ -> "$" <> show (i + 1)
-    "INSERT INTO " <> tableName
-      <> " ("
-      <> intercalate ", " cols
-      <> ")"
-      <> " VALUES ("
-      <> intercalate ", " placeholders
-      <> ")"
-      <> " RETURNING *"
+    if Array.null cols then
+      "INSERT INTO " <> tableName <> " DEFAULT VALUES RETURNING *"
+    else
+      "INSERT INTO " <> tableName
+        <> " ("
+        <> intercalate ", " cols
+        <> ")"
+        <> " VALUES ("
+        <> intercalate ", " placeholders
+        <> ")"
+        <> " RETURNING *"
 
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 -- SELECT SQL generation
@@ -2818,10 +2823,118 @@ else instance MakeNullableRL tail out' => MakeNullableDecide typ name entry tail
 newtype Q :: Row (Row Type) -> Row Type -> Row Type -> Row Type -> Type
 newtype Q tables result params stage = Q { sql :: String, values :: Array PG.PGValue }
 
+data Selected :: Symbol -> Type
+data Selected sel
+
+data SelectedAll
+
+class ValidateGroupedSelection :: Symbol -> Row Type -> Constraint
+class ValidateGroupedSelection selection grouped
+
+instance
+  ( Symbol.Cons head tail selection
+  , ValidateGroupedSelectionGo head tail "" grouped
+  ) =>
+  ValidateGroupedSelection selection grouped
+
+class ValidateGroupedSelectionGo :: Symbol -> Symbol -> Symbol -> Row Type -> Constraint
+class ValidateGroupedSelectionGo head tail acc grouped
+
+instance
+  ( CheckGroupedColumn acc grouped
+  , SkipSpaces tail rest
+  , ValidateGroupedSelectionContinue rest grouped
+  ) =>
+  ValidateGroupedSelectionGo "," tail acc grouped
+
+else instance
+  ( CheckGroupedColumn acc grouped
+  , SkipSelectedExpression tail rest
+  , ValidateGroupedSelectionContinue rest grouped
+  ) =>
+  ValidateGroupedSelectionGo " " tail acc grouped
+
+else instance
+  ( ExtractUntilParen tail _args afterParen
+  , SkipSelectedExpression afterParen restWithSpaces
+  , SkipSpaces restWithSpaces rest
+  , ValidateGroupedSelectionContinue rest grouped
+  ) =>
+  ValidateGroupedSelectionGo "(" tail acc grouped
+
+else instance
+  ( Symbol.Append acc head col
+  , CheckGroupedColumn col grouped
+  ) =>
+  ValidateGroupedSelectionGo head "" acc grouped
+
+else instance
+  ( Symbol.Append acc head acc'
+  , Symbol.Cons nextHead nextTail tail
+  , ValidateGroupedSelectionGo nextHead nextTail acc' grouped
+  ) =>
+  ValidateGroupedSelectionGo head tail acc grouped
+
+class SkipSelectedExpression :: Symbol -> Symbol -> Constraint
+class SkipSelectedExpression input rest | input -> rest
+
+instance SkipSelectedExpression "" ""
+else instance
+  ( Symbol.Cons head tail input
+  , SkipSelectedExpressionByHead head tail rest
+  ) =>
+  SkipSelectedExpression input rest
+
+class SkipSelectedExpressionByHead :: Symbol -> Symbol -> Symbol -> Constraint
+class SkipSelectedExpressionByHead head tail rest | head tail -> rest
+
+instance SkipSelectedExpressionByHead "," tail tail
+else instance SkipSelectedExpression tail rest => SkipSelectedExpressionByHead head tail rest
+
+class ValidateGroupedSelectionContinue :: Symbol -> Row Type -> Constraint
+class ValidateGroupedSelectionContinue selection grouped
+
+instance ValidateGroupedSelectionContinue "" grouped
+else instance
+  ( Symbol.Cons head tail selection
+  , ValidateGroupedSelectionGo head tail "" grouped
+  ) =>
+  ValidateGroupedSelectionContinue selection grouped
+
+class CheckGroupedColumn :: Symbol -> Row Type -> Constraint
+class CheckGroupedColumn col grouped
+
+instance
+  ( SplitOnDot col _hasDot _table colName
+  , RowToList grouped groupedRL
+  , CheckGroupedColumnRL colName groupedRL
+  ) =>
+  CheckGroupedColumn col grouped
+
+class CheckGroupedColumnRL :: Symbol -> RL.RowList Type -> Constraint
+class CheckGroupedColumnRL col groupedRL
+
+instance CheckGroupedColumnRL col (RL.Cons col typ tail)
+else instance CheckGroupedColumnRL col tail => CheckGroupedColumnRL col (RL.Cons other typ tail)
+else instance
+  Fail (Beside (Text "GROUP BY must include selected column ") (Quote col)) =>
+  CheckGroupedColumnRL col RL.Nil
+
+class ValidateGroupBy :: Type -> Symbol -> Row (Row Type) -> Constraint
+class ValidateGroupBy selection cols tables
+
+instance
+  ( ParseSelect cols tables grouped
+  , ValidateGroupedSelection selection grouped
+  ) =>
+  ValidateGroupBy (Selected selection) cols tables
+
+else instance ValidateGroupBy SelectedAll cols tables
+
 class HasClause :: Symbol -> Row Type -> Constraint
 class HasClause label row
 
-instance Row.Cons label Unit rest row => HasClause label row
+instance Row.Cons label typ rest row => HasClause label row
 
 class HasAnyDML :: Row Type -> Constraint
 class HasAnyDML stage
@@ -2831,7 +2944,7 @@ instance (RL.RowToList stage rl, HasAnyDMLRL rl) => HasAnyDML stage
 class HasAnyDMLRL :: RL.RowList Type -> Constraint
 class HasAnyDMLRL rl
 
-instance HasAnyDMLRL (RL.Cons "select" Unit rest)
+instance HasAnyDMLRL (RL.Cons "select" typ rest)
 else instance HasAnyDMLRL (RL.Cons "set" Unit rest)
 else instance HasAnyDMLRL (RL.Cons "delete" Unit rest)
 else instance HasAnyDMLRL rest => HasAnyDMLRL (RL.Cons label typ rest)
@@ -2859,7 +2972,7 @@ selectAll
   => Row.Lacks "orderBy" stage
   => Row.Lacks "limit" stage
   => Row.Lacks "offset" stage
-  => Row.Cons "select" Unit stage stage'
+  => Row.Cons "select" SelectedAll stage stage'
   => Q tables r p stage
   -> Q tables result p stage'
 selectAll (Q q) = Q (q { sql = "SELECT * FROM " <> q.sql })
@@ -2876,7 +2989,7 @@ select
   => Row.Lacks "orderBy" stage
   => Row.Lacks "limit" stage
   => Row.Lacks "offset" stage
-  => Row.Cons "select" Unit stage stage'
+  => Row.Cons "select" (Selected sel) stage stage'
   => Q tables r p stage
   -> Q tables result p stage'
 select (Q q) = Q (q { sql = "SELECT " <> reflectSymbol (Proxy :: Proxy sel) <> " FROM " <> q.sql })
@@ -2893,7 +3006,7 @@ selectDistinct
   => Row.Lacks "orderBy" stage
   => Row.Lacks "limit" stage
   => Row.Lacks "offset" stage
-  => Row.Cons "select" Unit stage stage'
+  => Row.Cons "select" (Selected sel) stage stage'
   => Row.Cons "distinct" Unit stage' stage''
   => Q tables r p stage
   -> Q tables result p stage''
@@ -2913,7 +3026,7 @@ selectDistinctOn
   => Row.Lacks "orderBy" stage
   => Row.Lacks "limit" stage
   => Row.Lacks "offset" stage
-  => Row.Cons "select" Unit stage stage'
+  => Row.Cons "select" (Selected sel) stage stage'
   => Q tables r p stage
   -> Q tables result p stage'
 selectDistinctOn (Q q) = Q (q { sql = "SELECT DISTINCT ON (" <> reflectSymbol (Proxy :: Proxy on) <> ") " <> reflectSymbol (Proxy :: Proxy sel) <> " FROM " <> q.sql })
@@ -2950,10 +3063,11 @@ orderBy
 orderBy (Q q) = Q (q { sql = q.sql <> " ORDER BY " <> reflectSymbol (Proxy :: Proxy cols) })
 
 groupBy
-  :: forall @cols tables result params stage stage'
+  :: forall @cols tables result params stage stage' selection rest
    . IsSymbol cols
   => ValidateColumnList cols tables
-  => HasClause "select" stage
+  => Row.Cons "select" selection rest stage
+  => ValidateGroupBy selection cols tables
   => Row.Lacks "groupBy" stage
   => Row.Lacks "having" stage
   => Row.Lacks "orderBy" stage
@@ -3111,13 +3225,16 @@ insert rec _ = Q { sql, values }
   tableName = reflectSymbol (Proxy :: Proxy name)
   colNames = columnNamesRL (Proxy :: Proxy userRowRL)
   placeholders = colNames # mapWithIndex \i _ -> "$" <> show (i + 1)
-  sql = "INSERT INTO " <> tableName
-    <> " ("
-    <> intercalate ", " colNames
-    <> ")"
-    <> " VALUES ("
-    <> intercalate ", " placeholders
-    <> ")"
+  sql = if Array.null colNames then
+    "INSERT INTO " <> tableName <> " DEFAULT VALUES"
+  else
+    "INSERT INTO " <> tableName
+      <> " ("
+      <> intercalate ", " colNames
+      <> ")"
+      <> " VALUES ("
+      <> intercalate ", " placeholders
+      <> ")"
   values = recordValuesRL (Proxy :: Proxy userRowRL) rec
 
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

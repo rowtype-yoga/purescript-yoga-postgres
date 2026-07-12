@@ -1,10 +1,12 @@
 module Test.Postgres.Schema where
 
 import Prelude
+import Control.Monad.Except (runExcept)
 
 import Data.Array as Array
 import Data.Date (canonicalDate)
 import Data.DateTime (DateTime(..))
+import Data.Either (Either(..))
 import Data.Enum (toEnum)
 import Data.Maybe (Maybe(..), fromJust)
 import Data.Newtype (un)
@@ -25,6 +27,7 @@ import Test.Spec.Assertions (shouldEqual)
 import Type.Proxy (Proxy(..))
 import Yoga.Postgres as PG
 import Yoga.Postgres.Schema
+import Yoga.JSON (readImpl)
 
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 -- Phase 1: Table type definitions compile
@@ -223,6 +226,19 @@ typedInsert = from usersTable # insert { name: "Alice", email: "alice@example.co
 typedInsertOptional
   :: Q _ () () _
 typedInsertOptional = from usersTable # insert { name: "Alice", email: "alice@example.com" }
+
+type AllDefaultTable = Table "all_default"
+  ( id :: Int # PrimaryKey # AutoIncrement
+  , active :: Boolean # Default True
+  , score :: Int # Default 0
+  )
+
+typedInsertDefaults
+  :: Q _ () () _
+typedInsertDefaults = from (Proxy :: Proxy AllDefaultTable) # insert {}
+
+builderInsertDefaults :: String
+builderInsertDefaults = typedInsertDefaults # toSQL
 
 typedInsertReturning
   :: Q _ (id :: Int, name :: String) () _
@@ -771,7 +787,7 @@ spec = do
       it "renders DEFAULT in DDL" do
         configDDL `shouldEqual` "CREATE TABLE config (active BOOLEAN NOT NULL DEFAULT true, id INTEGER NOT NULL GENERATED ALWAYS AS IDENTITY PRIMARY KEY, role TEXT NOT NULL DEFAULT 'user', score INTEGER NOT NULL DEFAULT 0)"
       it "skips Default columns in INSERT" do
-        configInsertSQL `shouldEqual` "INSERT INTO config () VALUES () RETURNING *"
+        configInsertSQL `shouldEqual` "INSERT INTO config DEFAULT VALUES RETURNING *"
 
     describe "UUID + DefaultExpr" do
       it "renders UUID and DefaultExpr in DDL" do
@@ -786,6 +802,15 @@ spec = do
     describe "PGDate + PGTime" do
       it "renders DATE and TIME in DDL" do
         scheduleDDL `shouldEqual` "CREATE TABLE schedule (event_date DATE NOT NULL, id INTEGER NOT NULL GENERATED ALWAYS AS IDENTITY PRIMARY KEY, start_time TIME NOT NULL, title TEXT NOT NULL)"
+      it "decodes fractional seconds at millisecond scale" do
+        let
+          expected = Time
+            (unsafePartial fromJust (toEnum 14))
+            (unsafePartial fromJust (toEnum 30))
+            (unsafePartial fromJust (toEnum 0))
+            (unsafePartial fromJust (toEnum 500))
+        map (un PGTime) ((runExcept (readImpl (unsafeToForeign "14:30:00.5"))) :: Either _ PGTime)
+          `shouldEqual` Right expected
 
     describe "Point + TSVector + TSQuery" do
       it "renders POINT in DDL" do
@@ -818,6 +843,8 @@ spec = do
     describe "Builder INSERT" do
       it "builds INSERT" do
         builderInsert `shouldEqual` "INSERT INTO users (age, email, name) VALUES ($1, $2, $3)"
+      it "uses DEFAULT VALUES when no columns are supplied" do
+        builderInsertDefaults `shouldEqual` "INSERT INTO all_default DEFAULT VALUES"
       it "builds INSERT with RETURNING" do
         builderInsertReturning `shouldEqual` "INSERT INTO users (email, name) VALUES ($1, $2) RETURNING id, name"
 

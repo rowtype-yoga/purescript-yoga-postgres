@@ -17,6 +17,8 @@ import Test.Spec.Runner (runSpec)
 import Yoga.Test.Docker as Docker
 import Test.Postgres.Schema as Schema
 import Yoga.Postgres as PG
+import Yoga.Postgres.TypedQuery as TypedQuery
+import Yoga.SQL.PostgresTypes as TypedSQL
 
 -- Test configuration
 testHost :: PG.PostgresHost
@@ -393,6 +395,17 @@ spec = do
           case result of
             Just _ -> pure unit
             Nothing -> throwError (error "Expected to find at least one user")
+
+        it "executeSqlOne rejects multiple rows" \conn -> do
+          setupTestTable conn
+          _ <- PG.executeSimple
+            (PG.SQL "INSERT INTO test_users (name) VALUES ('Alice'), ('Bob')")
+            conn
+          result <- TypedQuery.executeSqlOne @() @{ id :: Int }
+            (TypedSQL.sql (TypedSQL.nonArg "SELECT id FROM test_users ORDER BY id"))
+            {}
+            conn
+          result `shouldSatisfy` isLeft
 
     -- Prepared Statement Tests
     around withPostgres do

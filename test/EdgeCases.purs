@@ -48,19 +48,9 @@ havingMergesWhereParams = from usersTable
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
--- EDGE CASE 3: GROUP BY doesn't enforce aggregation rules
--- Non-aggregated, non-grouped columns in SELECT should be
--- rejected when GROUP BY is present.
--- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
--- This produces invalid SQL: SELECT name, email FROM users GROUP BY name
--- 'email' is not in GROUP BY and not aggregated.
--- PostgreSQL would reject this at runtime.
-groupByMissingColumn
-  :: Q _ (name :: String, email :: String) () _
-groupByMissingColumn = from usersTable
-  # select @"name, email"
-  # groupBy @"name"
+-- EDGE CASE 3: GROUP BY enforces aggregation rules (FIXED)
+-- Non-aggregated selected columns must appear in GROUP BY
+-- (see GroupByMissingSelectedColumn.purs).
 
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 -- EDGE CASE 4: OVER clause content validated (FIXED)

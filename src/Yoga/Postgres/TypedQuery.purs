@@ -2,6 +2,7 @@ module Yoga.Postgres.TypedQuery where
 
 import Prelude
 
+import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Map (Map)
 import Data.Maybe (Maybe(..))
@@ -79,10 +80,11 @@ executeSqlOne
   -> Aff (Either String (Maybe result))
 executeSqlOne sqlQuery params conn = do
   result <- executeSql @params @result sqlQuery params conn
-  pure $ result <#> case _ of
-    [ x ] -> Just x
-    [] -> Nothing
-    _ -> Nothing -- More than one result, return Nothing
+  pure case result of
+    Left err -> Left err
+    Right [ x ] -> Right (Just x)
+    Right [] -> Right Nothing
+    Right rows -> Left ("Expected at most one row, received " <> show (Array.length rows))
 
 -- | Execute a mutation (INSERT/UPDATE/DELETE)
 executeMutation
