@@ -2,23 +2,22 @@ module Yoga.Postgres where
 
 import Prelude
 
-
-
+import Data.DateTime (DateTime)
+import Data.DateTime.Instant (fromDateTime, instant, toDateTime, unInstant)
+import Data.Either (Either(..))
 import Data.Maybe (Maybe)
 import Data.Newtype (class Newtype)
 import Data.Nullable (Nullable)
 import Data.Nullable as Nullable
-import Data.Time.Duration (Milliseconds)
+import Data.Time.Duration (Milliseconds(..))
 import Data.UUID (UUID)
 import Data.UUID as UUID
 import Effect (Effect)
-import Effect.Aff (Aff, generalBracket)
-import Effect.Uncurried (EffectFn1, EffectFn2, EffectFn3, runEffectFn1, runEffectFn2, runEffectFn3)
+import Effect.Aff (Aff, generalBracket, makeAff, nonCanceler)
+import Effect.Exception (Error)
+import Effect.Uncurried (EffectFn1, EffectFn2, EffectFn3, EffectFn4, EffectFn5, mkEffectFn1, runEffectFn1, runEffectFn3, runEffectFn4, runEffectFn5)
 import Foreign (Foreign)
 import Prim.Row (class Union)
-import Promise (Promise)
-import Promise.Aff (toAffE) as Promise
-import Unsafe.Coerce (unsafeCoerce)
 
 -- Opaque Postgres types
 foreign import data Connection :: Type
@@ -104,25 +103,28 @@ class ToPGValue a where
   toPGValue :: a -> PGValue
 
 instance ToPGValue String where
-  toPGValue = unsafeCoerce
+  toPGValue = unsafePGValue
 
 instance ToPGValue Int where
-  toPGValue = unsafeCoerce
+  toPGValue = unsafePGValue
 
 instance ToPGValue Number where
-  toPGValue = unsafeCoerce
+  toPGValue = unsafePGValue
 
 instance ToPGValue Boolean where
-  toPGValue = unsafeCoerce
+  toPGValue = unsafePGValue
 
 instance ToPGValue a => ToPGValue (Array a) where
-  toPGValue arr = unsafeCoerce (map toPGValue arr)
+  toPGValue arr = unsafePGValue (map toPGValue arr)
 
 instance ToPGValue UUID where
   toPGValue = toPGValue <<< UUID.toString
 
 instance ToPGValue Foreign where
-  toPGValue = unsafeCoerce
+  toPGValue = unsafePGValue
+
+-- | Any value as a parameter, as it is. The instances above say which values Postgres takes.
+foreign import unsafePGValue :: forall a. a -> PGValue
 
 -- Type-safe parameter builder (just use Array - already has Semigroup/Monoid)
 param :: forall a. ToPGValue a => a -> Array PGValue
@@ -165,67 +167,66 @@ postgres opts = runEffectFn1 postgresImpl opts
 -- Query operations
 
 -- Execute query with parameters
-foreign import queryImpl :: EffectFn3 Connection SQL (Array PGValue) (Promise QueryResult)
-
 query :: SQL -> Array PGValue -> Connection -> Aff QueryResult
-query sql params conn = runEffectFn3 queryImpl conn sql params # Promise.toAffE
+query sql ps conn = fromCallbacks (runEffectFn5 queryImpl conn sql ps)
+
+foreign import queryImpl :: EffectFn5 Connection SQL (Array PGValue) (EffectFn1 Error Unit) (EffectFn1 QueryResult Unit) Unit
 
 -- Execute simple query (no parameters)
-foreign import querySimpleImpl :: EffectFn2 Connection SQL (Promise QueryResult)
-
 querySimple :: SQL -> Connection -> Aff QueryResult
-querySimple sql conn = runEffectFn2 querySimpleImpl conn sql # Promise.toAffE
+querySimple sql conn = fromCallbacks (runEffectFn4 querySimpleImpl conn sql)
+
+foreign import querySimpleImpl :: EffectFn4 Connection SQL (EffectFn1 Error Unit) (EffectFn1 QueryResult Unit) Unit
 
 -- Query one row with parameters (returns Maybe)
-foreign import queryOneImpl :: EffectFn3 Connection SQL (Array PGValue) (Promise (Nullable Row))
-
 queryOne :: SQL -> Array PGValue -> Connection -> Aff (Maybe Row)
-queryOne sql params conn = runEffectFn3 queryOneImpl conn sql params # Promise.toAffE <#> Nullable.toMaybe
+queryOne sql ps conn = fromCallbacks (runEffectFn5 queryOneImpl conn sql ps) <#> Nullable.toMaybe
+
+foreign import queryOneImpl :: EffectFn5 Connection SQL (Array PGValue) (EffectFn1 Error Unit) (EffectFn1 (Nullable Row) Unit) Unit
 
 -- Query one row simple (no parameters, returns Maybe)
-foreign import queryOneSimpleImpl :: EffectFn2 Connection SQL (Promise (Nullable Row))
-
 queryOneSimple :: SQL -> Connection -> Aff (Maybe Row)
-queryOneSimple sql conn = runEffectFn2 queryOneSimpleImpl conn sql # Promise.toAffE <#> Nullable.toMaybe
+queryOneSimple sql conn = fromCallbacks (runEffectFn4 queryOneSimpleImpl conn sql) <#> Nullable.toMaybe
+
+foreign import queryOneSimpleImpl :: EffectFn4 Connection SQL (EffectFn1 Error Unit) (EffectFn1 (Nullable Row) Unit) Unit
 
 -- Unsafe operations that return exact row or throw
-foreign import unsafeImpl :: EffectFn3 Connection SQL (Array PGValue) (Promise Row)
-
 unsafe :: SQL -> Array PGValue -> Connection -> Aff Row
-unsafe sql params conn = runEffectFn3 unsafeImpl conn sql params # Promise.toAffE
+unsafe sql ps conn = fromCallbacks (runEffectFn5 unsafeImpl conn sql ps)
+
+foreign import unsafeImpl :: EffectFn5 Connection SQL (Array PGValue) (EffectFn1 Error Unit) (EffectFn1 Row Unit) Unit
 
 -- Execute query (for INSERT/UPDATE/DELETE without caring about results)
-foreign import executeImpl :: EffectFn3 Connection SQL (Array PGValue) (Promise Int)
-
 execute :: SQL -> Array PGValue -> Connection -> Aff Int
-execute sql params conn = runEffectFn3 executeImpl conn sql params # Promise.toAffE
+execute sql ps conn = fromCallbacks (runEffectFn5 executeImpl conn sql ps)
+
+foreign import executeImpl :: EffectFn5 Connection SQL (Array PGValue) (EffectFn1 Error Unit) (EffectFn1 Int Unit) Unit
 
 -- Execute simple (no parameters)
-foreign import executeSimpleImpl :: EffectFn2 Connection SQL (Promise Int)
-
 executeSimple :: SQL -> Connection -> Aff Int
-executeSimple sql conn = runEffectFn2 executeSimpleImpl conn sql # Promise.toAffE
+executeSimple sql conn = fromCallbacks (runEffectFn4 executeSimpleImpl conn sql)
+
+foreign import executeSimpleImpl :: EffectFn4 Connection SQL (EffectFn1 Error Unit) (EffectFn1 Int Unit) Unit
 
 -- Transaction operations
 
 -- Begin transaction
-foreign import beginImpl :: EffectFn1 Connection (Promise Transaction)
-
 begin :: Connection -> Aff Transaction
-begin = runEffectFn1 beginImpl >>> Promise.toAffE
+begin conn = fromCallbacks (runEffectFn3 beginImpl conn)
+
+foreign import beginImpl :: EffectFn3 Connection (EffectFn1 Error Unit) (EffectFn1 Transaction Unit) Unit
 
 -- Commit transaction
-foreign import commitImpl :: EffectFn1 Transaction (Promise Unit)
-
 commit :: Transaction -> Aff Unit
-commit = runEffectFn1 commitImpl >>> Promise.toAffE
+commit txn = fromCallbacks (runEffectFn3 commitImpl txn)
+
+foreign import commitImpl :: EffectFn3 Transaction (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 -- Rollback transaction
-foreign import rollbackImpl :: EffectFn1 Transaction (Promise Unit)
-
 rollback :: Transaction -> Aff Unit
-rollback = runEffectFn1 rollbackImpl >>> Promise.toAffE
+rollback txn = fromCallbacks (runEffectFn3 rollbackImpl txn)
 
+foreign import rollbackImpl :: EffectFn3 Transaction (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 -- Low-level escape hatch for code that needs the raw transaction handle.
 withTransaction :: forall a. (Transaction -> Aff a) -> Connection -> Aff a
@@ -238,28 +239,34 @@ withTransaction operation conn =
     operation
 
 -- Query within transaction
-foreign import txQueryImpl :: EffectFn3 Transaction SQL (Array PGValue) (Promise QueryResult)
-
 txQuery :: SQL -> Array PGValue -> Transaction -> Aff QueryResult
-txQuery sql params txn = runEffectFn3 txQueryImpl txn sql params # Promise.toAffE
+txQuery sql ps txn = fromCallbacks (runEffectFn5 txQueryImpl txn sql ps)
 
-foreign import txQuerySimpleImpl :: EffectFn2 Transaction SQL (Promise QueryResult)
+foreign import txQueryImpl :: EffectFn5 Transaction SQL (Array PGValue) (EffectFn1 Error Unit) (EffectFn1 QueryResult Unit) Unit
 
 txQuerySimple :: SQL -> Transaction -> Aff QueryResult
-txQuerySimple sql txn = runEffectFn2 txQuerySimpleImpl txn sql # Promise.toAffE
+txQuerySimple sql txn = fromCallbacks (runEffectFn4 txQuerySimpleImpl txn sql)
 
-foreign import txExecuteImpl :: EffectFn3 Transaction SQL (Array PGValue) (Promise Int)
+foreign import txQuerySimpleImpl :: EffectFn4 Transaction SQL (EffectFn1 Error Unit) (EffectFn1 QueryResult Unit) Unit
 
 txExecute :: SQL -> Array PGValue -> Transaction -> Aff Int
-txExecute sql params txn = runEffectFn3 txExecuteImpl txn sql params # Promise.toAffE
+txExecute sql ps txn = fromCallbacks (runEffectFn5 txExecuteImpl txn sql ps)
+
+foreign import txExecuteImpl :: EffectFn5 Transaction SQL (Array PGValue) (EffectFn1 Error Unit) (EffectFn1 Int Unit) Unit
+
+-- | The transaction as a Connection: every statement run on it runs in the transaction.
+foreign import txToConnection :: Transaction -> Connection
+
+-- | Whether the Connection is a transaction's, from `txToConnection`.
+foreign import isTransactionConnection :: Connection -> Boolean
 
 -- Connection management
 
 -- End connection/pool
-foreign import endImpl :: EffectFn1 Connection (Promise Unit)
-
 end :: Connection -> Aff Unit
-end = runEffectFn1 endImpl >>> Promise.toAffE
+end conn = fromCallbacks (runEffectFn3 endImpl conn)
+
+foreign import endImpl :: EffectFn3 Connection (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 -- Listen for notifications (LISTEN/NOTIFY)
 newtype Channel = Channel String
@@ -273,20 +280,20 @@ type Notification =
   , payload :: String
   }
 
-foreign import listenImpl :: EffectFn3 Connection Channel (Notification -> Effect Unit) (Promise Unit)
-
 listen :: Channel -> (Notification -> Effect Unit) -> Connection -> Aff Unit
-listen channel handler conn = runEffectFn3 listenImpl conn channel handler # Promise.toAffE
+listen channel handler conn = fromCallbacks (runEffectFn5 listenImpl conn channel handler)
 
-foreign import unlistenImpl :: EffectFn2 Connection Channel (Promise Unit)
+foreign import listenImpl :: EffectFn5 Connection Channel (Notification -> Effect Unit) (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 unlisten :: Channel -> Connection -> Aff Unit
-unlisten channel conn = runEffectFn2 unlistenImpl conn channel # Promise.toAffE
+unlisten channel conn = fromCallbacks (runEffectFn4 unlistenImpl conn channel)
 
-foreign import notifyImpl :: EffectFn3 Connection Channel String (Promise Unit)
+foreign import unlistenImpl :: EffectFn4 Connection Channel (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 notify :: Channel -> String -> Connection -> Aff Unit
-notify channel payload conn = runEffectFn3 notifyImpl conn channel payload # Promise.toAffE
+notify channel payload conn = fromCallbacks (runEffectFn5 notifyImpl conn channel payload)
+
+foreign import notifyImpl :: EffectFn5 Connection Channel String (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 -- Prepared statements
 newtype StatementName = StatementName String
@@ -300,31 +307,75 @@ type PreparedStatement =
   , query :: SQL
   }
 
-foreign import prepareImpl :: EffectFn3 Connection StatementName SQL (Promise Unit)
-
 prepare :: StatementName -> SQL -> Connection -> Aff Unit
-prepare name sql conn = runEffectFn3 prepareImpl conn name sql # Promise.toAffE
+prepare name sql conn = fromCallbacks (runEffectFn5 prepareImpl conn name sql)
 
-foreign import executePreparedImpl :: EffectFn3 Connection StatementName (Array PGValue) (Promise QueryResult)
+foreign import prepareImpl :: EffectFn5 Connection StatementName SQL (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 executePrepared :: StatementName -> Array PGValue -> Connection -> Aff QueryResult
-executePrepared name ps conn = runEffectFn3 executePreparedImpl conn name ps # Promise.toAffE
+executePrepared name ps conn = fromCallbacks (runEffectFn5 executePreparedImpl conn name ps)
 
-foreign import deallocateImpl :: EffectFn2 Connection StatementName (Promise Unit)
+foreign import executePreparedImpl :: EffectFn5 Connection StatementName (Array PGValue) (EffectFn1 Error Unit) (EffectFn1 QueryResult Unit) Unit
 
 deallocate :: StatementName -> Connection -> Aff Unit
-deallocate name conn = runEffectFn2 deallocateImpl conn name # Promise.toAffE
+deallocate name conn = fromCallbacks (runEffectFn4 deallocateImpl conn name)
+
+foreign import deallocateImpl :: EffectFn4 Connection StatementName (EffectFn1 Error Unit) (EffectFn1 Unit Unit) Unit
 
 -- Utility functions
 
 -- Check connection health
-foreign import pingImpl :: EffectFn1 Connection (Promise Boolean)
-
 ping :: Connection -> Aff Boolean
-ping = runEffectFn1 pingImpl >>> Promise.toAffE
+ping conn = fromCallbacks (runEffectFn3 pingImpl conn)
+
+foreign import pingImpl :: EffectFn3 Connection (EffectFn1 Error Unit) (EffectFn1 Boolean Unit) Unit
 
 -- Get connection options
-foreign import optionsImpl :: EffectFn1 Connection { host :: String, port :: Int, database :: String }
+type ConnectionOptions = { host :: String, port :: Int, database :: String }
 
-options :: Connection -> Effect { host :: String, port :: Int, database :: String }
+options :: Connection -> Effect ConnectionOptions
 options = runEffectFn1 optionsImpl
+
+foreign import optionsImpl :: EffectFn1 Connection ConnectionOptions
+
+-- | Runs a foreign operation that answers through exactly one of its two callbacks: the error
+-- | one or the result one. Every asynchronous foreign import here has that shape, so the same
+-- | PureScript runs on JavaScript, where the callbacks follow a promise, and on Go, where they
+-- | follow a goroutine.
+fromCallbacks :: forall a. (EffectFn1 Error Unit -> EffectFn1 a Unit -> Effect Unit) -> Aff a
+fromCallbacks start = makeAff \done -> start (mkEffectFn1 (done <<< Left)) (mkEffectFn1 (done <<< Right)) $> nonCanceler
+
+-- Dates and timestamps
+
+-- | A `date`, `timestamp` or `timestamptz` value from a row, as a `DateTime`.
+readDateTime :: Foreign -> Maybe DateTime
+readDateTime value = Nullable.toMaybe (instantMillisImpl value) >>= (Milliseconds >>> instant) <#> toDateTime
+
+-- | The milliseconds since the epoch of a row's date or timestamp: a `Date` on JavaScript, a
+-- | `time.Time` on Go.
+foreign import instantMillisImpl :: Foreign -> Nullable Number
+
+-- | A `DateTime` as a parameter for a `date`, `timestamp` or `timestamptz`.
+dateTimeToPGValue :: DateTime -> PGValue
+dateTimeToPGValue dateTime = pgTimestampImpl (unwrapMilliseconds (unInstant (fromDateTime dateTime)))
+  where
+  unwrapMilliseconds (Milliseconds millis) = millis
+
+foreign import pgTimestampImpl :: Number -> PGValue
+
+-- Go only: the same operations, blocking the goroutine that runs them. yoga-postgres-io wraps
+-- them in `IO`. On JavaScript nothing can block, so they throw.
+
+foreign import queryBlockingImpl :: EffectFn3 Connection SQL (Array PGValue) QueryResult
+foreign import txQueryBlockingImpl :: EffectFn3 Transaction SQL (Array PGValue) QueryResult
+foreign import beginBlockingImpl :: EffectFn1 Connection Transaction
+foreign import commitBlockingImpl :: EffectFn1 Transaction Unit
+foreign import rollbackBlockingImpl :: EffectFn1 Transaction Unit
+foreign import endBlockingImpl :: EffectFn1 Connection Unit
+foreign import listenBlockingImpl :: EffectFn3 Connection Channel (Notification -> Effect Unit) Unit
+foreign import unlistenBlockingImpl :: EffectFn2 Connection Channel Unit
+foreign import notifyBlockingImpl :: EffectFn3 Connection Channel String Unit
+foreign import prepareBlockingImpl :: EffectFn3 Connection StatementName SQL Unit
+foreign import executePreparedBlockingImpl :: EffectFn3 Connection StatementName (Array PGValue) QueryResult
+foreign import deallocateBlockingImpl :: EffectFn2 Connection StatementName Unit
+foreign import pingBlockingImpl :: EffectFn1 Connection Boolean

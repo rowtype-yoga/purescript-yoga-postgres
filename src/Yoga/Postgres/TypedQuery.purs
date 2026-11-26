@@ -11,7 +11,6 @@ import Foreign (Foreign)
 import Heterogeneous.Folding (class HFoldlWithIndex)
 import Yoga.Postgres as PG
 import Yoga.SQL.PostgresTypes (class ToSQLParam, SQLParameter, SQLQuery, TurnIntoSQLParam, argsFor, sqlQueryToString)
-import Unsafe.Coerce (unsafeCoerce)
 import Yoga.JSON (class ReadForeign)
 import Yoga.JSON as JSON
 
@@ -21,7 +20,7 @@ import Yoga.JSON as JSON
 
 -- | Convert a SQLParameter to a PG.PGValue
 sqlParamToPGValue :: SQLParameter -> PG.PGValue
-sqlParamToPGValue = unsafeCoerce
+sqlParamToPGValue = PG.unsafePGValue
 
 -- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 -- Type-Safe Query Execution

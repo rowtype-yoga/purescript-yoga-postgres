@@ -135,6 +135,19 @@ expectedTimestamp = unsafePartial do
   let millisecond = fromJust (toEnum 0)
   Schema.TimestampTZ (DateTime (canonicalDate year month day) (Time hour minute second millisecond))
 
+smallestPostgresInteger :: Int
+smallestPostgresInteger = -2147483648
+
+largestPostgresInteger :: Int
+largestPostgresInteger = 2147483647
+
+randomUUID :: PG.Connection -> Aff UUID.UUID
+randomUUID conn = do
+  row <- PG.unsafe (PG.SQL "SELECT gen_random_uuid() AS id") [] conn
+  case Schema.decodeRow row :: Either _ { id :: Schema.PGUUID } of
+    Left errs -> throwError (error (show errs))
+    Right { id: Schema.PGUUID uuid } -> pure uuid
+
 setupBehaviorTable :: PG.Connection -> Aff Unit
 setupBehaviorTable conn = do
   _ <- PG.executeSimple (PG.SQL "DROP TABLE IF EXISTS behavior_values") conn
@@ -228,11 +241,11 @@ integrationSpec = do
     it "reports query metadata and preserves heterogeneous and homogeneous parameters" \conn -> do
       result <- PG.query
         (PG.SQL "SELECT $1::int AS minimum, $2::int AS maximum, $3::double precision AS huge, $4::text AS first, $5::text AS second, $6::int[] AS integers")
-        ( PG.param (bottom :: Int)
-            <> PG.param (top :: Int)
+        ( PG.param (smallestPostgresInteger)
+            <> PG.param (largestPostgresInteger)
             <> PG.param 1.5e200
             <> PG.params [ "first", "second" ]
-            <> PG.param [ bottom :: Int, top :: Int ]
+            <> PG.param [ smallestPostgresInteger, largestPostgresInteger ]
         )
         conn
       result.command `shouldEqual` "SELECT"
@@ -240,17 +253,17 @@ integrationSpec = do
       case Schema.decodeRows result.rows of
         Left errs -> throwError (error (show errs))
         Right rows -> rows `shouldEqual`
-          [ { minimum: bottom :: Int
-            , maximum: top :: Int
+          [ { minimum: smallestPostgresInteger
+            , maximum: largestPostgresInteger
             , huge: 1.5e200
             , first: "first"
             , second: "second"
-            , integers: [ bottom :: Int, top :: Int ]
+            , integers: [ smallestPostgresInteger, largestPostgresInteger ]
             }
           ]
 
     it "round-trips UUID, JSON, date, time, timestamp, arrays, and bigint rows" \conn -> do
-      uuid <- liftEffect UUID.genUUID
+      uuid <- randomUUID conn
       result <- PG.query
         (PG.SQL "SELECT $1::uuid AS uuid, $2::jsonb AS document, $3::date AS event_date, $4::time AS event_time, $5::timestamptz AS event_at, $6::text[] AS tags, $7::bigint AS big")
         [ PG.toPGValue uuid
@@ -321,7 +334,7 @@ integrationSpec = do
 
     it "uses schema wrappers as typed query parameters" \conn -> do
       setupTemporalParamTable conn
-      uuid <- liftEffect UUID.genUUID
+      uuid <- randomUUID conn
       let pgUuid = Schema.PGUUID uuid
       let document = unsafeToForeign { key: "value", nested: { count: 2 } }
       _ <- PG.execute
@@ -373,7 +386,7 @@ integrationSpec = do
 
     it "converts Just values through the inner field encoder" \conn -> do
       setupTemporalParamTable conn
-      uuid <- liftEffect UUID.genUUID
+      uuid <- randomUUID conn
       let document = unsafeToForeign { key: "nullable timestamp" }
       inserted <- Schema.into temporalParamTable
         # Schema.insert

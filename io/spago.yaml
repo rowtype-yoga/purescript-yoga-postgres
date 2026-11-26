@@ -1,0 +1,41 @@
+package:
+  name: yoga-postgres-io
+  dependencies:
+    - effect
+    - either
+    - exceptions
+    - foreign
+    - go-io
+    - heterogeneous
+    - maybe
+    - newtype
+    - nullable
+    - ordered-collections
+    - prelude
+    - transformers
+    - typelevel-prelude
+    - yoga-json
+    - yoga-postgres
+    - yoga-sql-types
+  test:
+    main: Test.Postgres.IO.Main
+    # googoo also compiles the root package's specs here (iris-go-backend#71), so they get
+    # their dependencies too: datetime to yoga-test-docker.
+    dependencies:
+      - aff
+      - arrays
+      - console
+      - datetime
+      - enums
+      - go-io
+      - integers
+      - js-bigints
+      - lists
+      - parallel
+      - partial
+      - record
+      - refs
+      - spec
+      - strings
+      - uuid
+      - yoga-test-docker

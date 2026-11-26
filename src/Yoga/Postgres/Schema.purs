@@ -6,11 +6,10 @@ import Control.Monad.Except (except, runExcept)
 import Data.Array (intercalate, mapWithIndex, foldl)
 import Data.Array as Array
 import Data.Date (Date, day, month, year)
-import Data.DateTime (DateTime(..))
+import Data.DateTime (DateTime(..), date)
 import Data.Either (Either(..), note)
 import Data.Enum (fromEnum, toEnum)
 import Data.Int as Int
-import Data.JSDate as JSDate
 import Data.List.Types (NonEmptyList)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
@@ -30,7 +29,7 @@ import Data.UUID (UUID)
 import Data.UUID as UUID
 import Effect.Aff (Aff, throwError)
 import Effect.Exception (error) as Exception
-import Foreign (Foreign, ForeignError(..))
+import Foreign (Foreign, ForeignError(..), unsafeToForeign)
 import JS.BigInt (BigInt)
 import Prim.Boolean (True, False)
 import Prim.Row (class Cons, class Lacks, class Union, class Nub) as Row
@@ -128,10 +127,7 @@ instance Show PGDate where
 
 instance ReadForeign PGDate where
   readImpl f =
-    except $ note (pure (ForeignError "Invalid date")) (JSDate.toDate jsDate <#> PGDate)
-    where
-    jsDate :: JSDate.JSDate
-    jsDate = unsafeCoerce f
+    except $ note (pure (ForeignError "Invalid date")) (PG.readDateTime f <#> date >>> PGDate)
 
 instance WriteForeign PGDate where
   writeImpl (PGDate date) =
@@ -155,10 +151,7 @@ instance Show TimestampTZ where
 
 instance ReadForeign TimestampTZ where
   readImpl f =
-    except $ note (pure (ForeignError "Invalid timestamp")) (JSDate.toDateTime jsDate <#> TimestampTZ)
-    where
-    jsDate :: JSDate.JSDate
-    jsDate = unsafeCoerce f
+    except $ note (pure (ForeignError "Invalid timestamp")) (PG.readDateTime f <#> TimestampTZ)
 
 newtype PGTime = PGTime Time
 
@@ -2855,18 +2848,18 @@ class FieldToPGValue a where
 
 instance FieldToPGValue a => FieldToPGValue (Maybe a) where
   fieldToPGValue = case _ of
-    Nothing -> unsafeCoerce (toNullable Nothing)
+    Nothing -> PG.unsafePGValue (toNullable (Nothing :: Maybe PG.PGValue))
     Just value -> fieldToPGValue value
 else instance FieldToPGValue DateTime where
-  fieldToPGValue = JSDate.fromDateTime >>> unsafeCoerce
+  fieldToPGValue = PG.dateTimeToPGValue
 else instance FieldToPGValue TimestampTZ where
-  fieldToPGValue (TimestampTZ dt) = JSDate.fromDateTime dt # unsafeCoerce
+  fieldToPGValue (TimestampTZ dt) = PG.dateTimeToPGValue dt
 else instance FieldToPGValue PGDate where
-  fieldToPGValue = writeImpl >>> unsafeCoerce
+  fieldToPGValue = writeImpl >>> PG.unsafePGValue
 else instance FieldToPGValue PGUUID where
-  fieldToPGValue = unsafeCoerce
+  fieldToPGValue = PG.unsafePGValue
 else instance WriteForeign a => FieldToPGValue a where
-  fieldToPGValue = writeImpl >>> unsafeCoerce
+  fieldToPGValue = writeImpl >>> PG.unsafePGValue
 
 class RecordValuesRL :: RL.RowList Type -> Row Type -> Constraint
 class RecordValuesRL rl row where
@@ -3658,7 +3651,7 @@ instance
   ParamsToArray (RL.Cons name typ tail) row where
   paramsToArray _ rec =
     [ { name: reflectSymbol (Proxy :: Proxy name)
-      , value: unsafeCoerce (fieldToPGValue (Record.get (Proxy :: Proxy name) rec))
+      , value: unsafeToForeign (fieldToPGValue (Record.get (Proxy :: Proxy name) rec))
       }
     ]
       <> paramsToArray (Proxy :: Proxy tail) rec
@@ -3684,7 +3677,7 @@ replaceNamedParams offset entries sql = do
           Just v -> v
       )
       sql
-  { sql: sql', values: map (\e -> unsafeCoerce e.value) indexed }
+  { sql: sql', values: map (\e -> PG.unsafePGValue e.value) indexed }
 
 runQuery
   :: forall tables result params paramsRL stage

@@ -20,7 +20,7 @@ export const postgresImpl = (config) => {
 
 // Query operations
 
-export const queryImpl = async (sql, queryString, params) => {
+const query = async (sql, queryString, params) => {
   const result = await sql.unsafe(queryString, params);
   return {
     rows: result,
@@ -29,7 +29,7 @@ export const queryImpl = async (sql, queryString, params) => {
   };
 };
 
-export const querySimpleImpl = async (sql, queryString) => {
+const querySimple = async (sql, queryString) => {
   const result = await sql.unsafe(queryString);
   return {
     rows: result,
@@ -38,17 +38,17 @@ export const querySimpleImpl = async (sql, queryString) => {
   };
 };
 
-export const queryOneImpl = async (sql, queryString, params) => {
+const queryOne = async (sql, queryString, params) => {
   const result = await sql.unsafe(queryString, params);
   return result.length > 0 ? result[0] : null;
 };
 
-export const queryOneSimpleImpl = async (sql, queryString) => {
+const queryOneSimple = async (sql, queryString) => {
   const result = await sql.unsafe(queryString);
   return result.length > 0 ? result[0] : null;
 };
 
-export const unsafeImpl = async (sql, queryString, params) => {
+const unsafe = async (sql, queryString, params) => {
   const result = await sql.unsafe(queryString, params);
   if (result.length === 0) {
     throw new Error('Expected exactly one row, got zero');
@@ -56,12 +56,12 @@ export const unsafeImpl = async (sql, queryString, params) => {
   return result[0];
 };
 
-export const executeImpl = async (sql, queryString, params) => {
+const execute = async (sql, queryString, params) => {
   const result = await sql.unsafe(queryString, params);
   return result.count ?? 0;
 };
 
-export const executeSimpleImpl = async (sql, queryString) => {
+const executeSimple = async (sql, queryString) => {
   const result = await sql.unsafe(queryString);
   return result.count ?? 0;
 };
@@ -70,7 +70,7 @@ export const executeSimpleImpl = async (sql, queryString) => {
 
 // For manual transaction control, we need to reserve a connection
 // postgres.js requires this to avoid "UNSAFE_TRANSACTION" errors
-export const beginImpl = async (sql) => {
+const begin = async (sql) => {
   // Reserve a connection from the pool
   const reserved = await sql.reserve();
   
@@ -84,7 +84,7 @@ export const beginImpl = async (sql) => {
   };
 };
 
-export const commitImpl = async (txn) => {
+const commit = async (txn) => {
   if (!txn._reserved) return;
 
   const reserved = txn._reserved;
@@ -96,7 +96,7 @@ export const commitImpl = async (txn) => {
   }
 };
 
-export const rollbackImpl = async (txn) => {
+const rollback = async (txn) => {
   if (!txn._reserved) return;
 
   const reserved = txn._reserved;
@@ -109,7 +109,7 @@ export const rollbackImpl = async (txn) => {
 };
 
 
-export const txQueryImpl = async (txn, queryString, params) => {
+const txQuery = async (txn, queryString, params) => {
   // Use the underlying SQL connection
   const sql = txn._sql || txn;
   const result = await sql.unsafe(queryString, params);
@@ -120,7 +120,7 @@ export const txQueryImpl = async (txn, queryString, params) => {
   };
 };
 
-export const txQuerySimpleImpl = async (txn, queryString) => {
+const txQuerySimple = async (txn, queryString) => {
   const sql = txn._sql || txn;
   const result = await sql.unsafe(queryString);
   return {
@@ -130,7 +130,7 @@ export const txQuerySimpleImpl = async (txn, queryString) => {
   };
 };
 
-export const txExecuteImpl = async (txn, queryString, params) => {
+const txExecute = async (txn, queryString, params) => {
   const sql = txn._sql || txn;
   const result = await sql.unsafe(queryString, params);
   return result.count ?? 0;
@@ -138,13 +138,13 @@ export const txExecuteImpl = async (txn, queryString, params) => {
 
 // Connection management
 
-export const endImpl = (sql) => sql.end();
+const end = (sql) => sql.end();
 
 // Listen/Notify
 
 const listeners = new WeakMap();
 
-export const listenImpl = async (sql, channel, handler) => {
+const listen = async (sql, channel, handler) => {
   const subscription = await sql.listen(channel, (payload) => {
     handler({ channel, payload })();
   });
@@ -155,14 +155,14 @@ export const listenImpl = async (sql, channel, handler) => {
   listeners.set(sql, byChannel);
 };
 
-export const unlistenImpl = async (sql, channel) => {
+const unlisten = async (sql, channel) => {
   const byChannel = listeners.get(sql);
   const subscriptions = byChannel?.get(channel) || [];
   await Promise.all(subscriptions.map(({ unlisten }) => unlisten()));
   byChannel?.delete(channel);
 };
 
-export const notifyImpl = (sql, channel, payload) => 
+const notify = (sql, channel, payload) => 
   sql.notify(channel, payload);
 
 // Prepared statements
@@ -170,7 +170,7 @@ export const notifyImpl = (sql, channel, payload) =>
 // Store prepared statements in a WeakMap
 const preparedStatements = new WeakMap();
 
-export const prepareImpl = async (sql, name, queryString) => {
+const prepare = async (sql, name, queryString) => {
   // Store the query string associated with this statement name
   if (!preparedStatements.has(sql)) {
     preparedStatements.set(sql, new Map());
@@ -178,7 +178,7 @@ export const prepareImpl = async (sql, name, queryString) => {
   preparedStatements.get(sql).set(name, queryString);
 };
 
-export const executePreparedImpl = async (sql, name, params) => {
+const executePrepared = async (sql, name, params) => {
   // Retrieve the query string for this prepared statement
   const stmts = preparedStatements.get(sql);
   if (!stmts || !stmts.has(name)) {
@@ -195,7 +195,7 @@ export const executePreparedImpl = async (sql, name, params) => {
   };
 };
 
-export const deallocateImpl = async (sql, name) => {
+const deallocate = async (sql, name) => {
   // Remove the prepared statement from our map
   const stmts = preparedStatements.get(sql);
   if (stmts) {
@@ -205,7 +205,7 @@ export const deallocateImpl = async (sql, name) => {
 
 // Utility functions
 
-export const pingImpl = async (sql) => {
+const ping = async (sql) => {
   try {
     await sql`SELECT 1`;
     return true;
@@ -222,3 +222,75 @@ export const optionsImpl = (sql) => {
     database: String(opts.database || opts.db || '')
   };
 };
+
+// Every asynchronous operation answers through exactly one of two callbacks, the error one or
+// the result one, so the same PureScript drives it here and on Go.
+const answering = (operation) => (...args) => {
+  const failed = args[args.length - 2];
+  const succeeded = args[args.length - 1];
+  new Promise((resolve) => resolve(operation(...args.slice(0, -2))))
+    .then((value) => succeeded(value), (error) => failed(error));
+};
+
+export const queryImpl = answering(query);
+export const querySimpleImpl = answering(querySimple);
+export const queryOneImpl = answering(queryOne);
+export const queryOneSimpleImpl = answering(queryOneSimple);
+export const unsafeImpl = answering(unsafe);
+export const executeImpl = answering(execute);
+export const executeSimpleImpl = answering(executeSimple);
+export const beginImpl = answering(begin);
+export const commitImpl = answering(commit);
+export const rollbackImpl = answering(rollback);
+export const txQueryImpl = answering(txQuery);
+export const txQuerySimpleImpl = answering(txQuerySimple);
+export const txExecuteImpl = answering(txExecute);
+export const endImpl = answering(end);
+export const listenImpl = answering(listen);
+export const unlistenImpl = answering(unlisten);
+export const notifyImpl = answering(notify);
+export const prepareImpl = answering(prepare);
+export const executePreparedImpl = answering(executePrepared);
+export const deallocateImpl = answering(deallocate);
+export const pingImpl = answering(ping);
+
+// Dates and timestamps
+
+export const instantMillisImpl = (value) =>
+  value instanceof Date && !isNaN(value.getTime()) ? value.getTime() : null;
+
+export const pgTimestampImpl = (millis) => new Date(millis);
+
+// The blocking operations are for Go, where yoga-postgres-io runs them on goroutines. Nothing
+// blocks in JavaScript.
+
+const goOnly = (name) => () => {
+  throw new Error(`Yoga.Postgres.${name} blocks, so it only runs on Go. On JavaScript use the Aff API.`);
+};
+
+export const queryBlockingImpl = goOnly("queryBlockingImpl");
+export const txQueryBlockingImpl = goOnly("txQueryBlockingImpl");
+export const beginBlockingImpl = goOnly("beginBlockingImpl");
+export const commitBlockingImpl = goOnly("commitBlockingImpl");
+export const rollbackBlockingImpl = goOnly("rollbackBlockingImpl");
+export const endBlockingImpl = goOnly("endBlockingImpl");
+export const listenBlockingImpl = goOnly("listenBlockingImpl");
+export const unlistenBlockingImpl = goOnly("unlistenBlockingImpl");
+export const notifyBlockingImpl = goOnly("notifyBlockingImpl");
+export const prepareBlockingImpl = goOnly("prepareBlockingImpl");
+export const executePreparedBlockingImpl = goOnly("executePreparedBlockingImpl");
+export const deallocateBlockingImpl = goOnly("deallocateBlockingImpl");
+export const pingBlockingImpl = goOnly("pingBlockingImpl");
+
+export const unsafePGValue = (value) => value;
+
+const transactionConnections = new WeakSet();
+
+export const txToConnection = (transaction) => {
+  const connection = transaction._sql ?? transaction;
+  transactionConnections.add(connection);
+  return connection;
+};
+
+export const isTransactionConnection = (connection) =>
+  transactionConnections.has(connection);

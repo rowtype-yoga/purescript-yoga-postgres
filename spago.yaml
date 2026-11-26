@@ -1,9 +1,19 @@
-workspace: {}
+workspace:
+  packageSet:
+    registry: 80.8.1
+  extraPackages:
+    yoga-sql-types:
+      git: https://github.com/rowtype-yoga/purescript-yoga-sql-types.git
+      ref: v0.3.0
+    go-io:
+      git: https://github.com/i-am-the-slime/purescript-go.git
+      ref: v0.3.0
+      subdir: packages/go-io
 
 package:
   name: yoga-postgres
   publish:
-    version: 0.3.2
+    version: 0.4.0
     license: MIT
     location:
       githubOwner: rowtype-yoga
@@ -21,9 +31,6 @@ package:
     - heterogeneous: ">=0.7.0 <0.8.0"
     - integers: ">=6.0.0 <7.0.0"
     - js-bigints: ">=2.2.1 <3.0.0"
-    - js-date: ">=8.0.0 <9.0.0"
-    - js-promise: ">=1.0.0 <2.0.0"
-    - js-promise-aff: ">=1.0.0 <2.0.0"
     - lists: ">=7.0.0 <8.0.0"
     - maybe: ">=6.0.0 <7.0.0"
     - newtype: ">=5.0.0 <6.0.0"
@@ -38,11 +45,11 @@ package:
     - unsafe-coerce: ">=6.0.0 <7.0.0"
     - uuid: ">=9.0.0 <10.0.0"
     - yoga-json: ">=5.2.1 <6.0.0"
-    - yoga-sql-types: ">=0.2.0 <0.3.0"
+    - yoga-sql-types: ">=0.2.0 <0.4.0"
   test:
     main: Test.Postgres.Main
     dependencies:
-      - spec: ">=7.0.0 <8.0.0"
+      - spec: ">=7.0.0 <9.0.0"
       - exceptions: ">=6.0.0 <7.0.0"
       - console: ">=6.0.0 <7.0.0"
       - strings: ">=6.0.0 <7.0.0"
